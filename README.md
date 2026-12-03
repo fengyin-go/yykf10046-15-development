@@ -16,7 +16,9 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/pair.py      成对双模型对照专用接口（/api/pair）
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/pair.py     成对任务、已配对项、调用、回执、分歧报告
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
@@ -70,6 +72,32 @@ npm run dev
 | 对比视图 | `comparison` | 对比视图 | 对比名称、版本A、版本B |
 | 标签建议 | `tag` | 标签建议 | 案例编号、建议标签、关联案例 |
 | 超时提醒 | `overdue` | 超时提醒 | 案例编号、超时时长、提醒次数 |
+
+## 成对双模型对照（/api/pair）
+
+批量处理外的成对任务入口：质检负责人多选案例发起整组对照，同一份案例正文
+（建任务时快照并计算 `body_fingerprint`）分别送两个模型版本推理。
+
+- 存储模块：`pair_task`（任务）、`pair_item`（已配对项）、`pair_call`（两侧实际调用）、
+  `pair_receipt`（模型回执）、`pair_report`（分歧报告）。这些模块不挂通用资源路由，
+  只能走 `/api/pair/*`，避免绕过对照规则做通用增改。
+- 同案同正文：两侧调用与回执共用同一正文指纹；回执正文指纹不符即拒绝并写明原因。
+- 回执两类：对照回执绑定具体 `call_id`；常规预测走 `routine-receipts` 独立入口，
+  永远不能充当某次对照的返回，右侧仍标记缺失。
+- 送达与采纳分离：回执先登记（有效/已拒绝），由 `write-results` 统一采纳写入；
+  补算会把旧调用置「已作废」，迟到的旧回执拒绝留痕，同一侧只允许一项进入报告。
+- 缺侧补算：仍缺一侧的项可从 `/api/pair/items/{id}` 案例详情继续补算，生成第 N 次调用。
+- 发布报告：全部两侧已齐才可发布；报告逐条关联两边实际采纳的调用与回执，
+  被拒候选只在 `rejected_receipts` 留痕，不计入结果。
+- 回执无法关联/重复送达返回 400（不落库）；迟到、正文不符、常规预测返回 422（已落库留痕）。
+
+后端测试（标准库，无需额外依赖）：
+
+```bash
+cd backend
+.venv/bin/python -I tests/test_pair_flow.py   # 领域规则与关键时序
+.venv/bin/python -I tests/test_pair_api.py    # 真实 uvicorn 进程的 HTTP 全链路
+```
 
 ## 约定
 
